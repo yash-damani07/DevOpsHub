@@ -18,19 +18,49 @@ const {
 const app = express();
 
 // ========================================
-// MIDDLEWARE
+// CORS CONFIGURATION
 // ========================================
 
-// CORS MUST BE REGISTERED BEFORE ALL API ROUTES
+// Support local development and production frontend URLs.
+const allowedOrigins = (
+  process.env.FRONTEND_URL || "http://localhost:5173"
+)
+  .split(",")
+  .map((origin) => origin.trim())
+  .filter(Boolean);
+
 app.use(
   cors({
-    origin: "http://localhost:5173",
-    methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-    allowedHeaders: ["Content-Type", "Authorization"],
+    origin: (origin, callback) => {
+      // Allow requests without an Origin header,
+      // such as Postman and server-to-server requests.
+      if (!origin || allowedOrigins.includes(origin)) {
+        return callback(null, true);
+      }
+
+      return callback(
+        new Error("Origin not allowed by CORS")
+      );
+    },
+    methods: [
+      "GET",
+      "POST",
+      "PUT",
+      "PATCH",
+      "DELETE",
+      "OPTIONS",
+    ],
+    allowedHeaders: [
+      "Content-Type",
+      "Authorization",
+    ],
   })
 );
 
-// Parse incoming JSON requests
+// ========================================
+// GENERAL MIDDLEWARE
+// ========================================
+
 app.use(express.json());
 
 // ========================================
@@ -63,11 +93,10 @@ app.use("/api/applications", applicationRoutes);
 
 app.use("/api/monitoring", monitoringRoutes);
 
-// Incident routes AFTER CORS middleware
 app.use("/api/incidents", incidentRoutes);
 
 // ========================================
-// 404 HANDLER
+// 404 ERROR HANDLER
 // ========================================
 
 app.use((req, res) => {
@@ -78,23 +107,55 @@ app.use((req, res) => {
 });
 
 // ========================================
+// GLOBAL ERROR HANDLER
+// ========================================
+
+app.use((err, req, res, next) => {
+  console.error("Server error:", err.message);
+
+  if (res.headersSent) {
+    return next(err);
+  }
+
+  res.status(500).json({
+    success: false,
+    message:
+      err.message === "Origin not allowed by CORS"
+        ? "Frontend origin is not allowed."
+        : "Internal server error.",
+  });
+});
+
+// ========================================
 // START SERVER
 // ========================================
 
 const startServer = async () => {
   try {
+    // Connect to MongoDB before starting the server.
     await connectDB();
 
     const PORT = process.env.PORT || 5000;
 
     app.listen(PORT, () => {
-      console.log(`DevOpsHub server running on port ${PORT}`);
+      console.log(
+        `DevOpsHub server running on port ${PORT}`
+      );
 
-      // Start automated application monitoring
+      console.log(
+        "Allowed frontend origins:",
+        allowedOrigins
+      );
+
+      // Start automated application monitoring.
       startMonitoringScheduler();
     });
   } catch (error) {
-    console.error("Server startup failed:", error.message);
+    console.error(
+      "Server startup failed:",
+      error.message
+    );
+
     process.exit(1);
   }
 };
